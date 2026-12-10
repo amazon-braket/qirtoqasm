@@ -53,6 +53,7 @@ _QIRRUNNER_UNSUPPORTED: dict[str, str] = {
     "cudaq_llvm16_cy_via_ctrl": "qirrunner has no implementation for controlled-Y via the generalizedInvoke... intrinsic (LLVM 15+ opaque-pointer variant)",
     "cudaq_llvm16_toffoli": "qirrunner has no implementation for the Toffoli (CCX) via the generalizedInvoke... intrinsic (LLVM 15+ opaque-pointer variant)",
     # phasedx rotation gate: not in qirrunner's intrinsic table.
+    "phasedx_bell_noundef_read_result": "qirrunner has no implementation for the __quantum__qis__phasedx__body gate",
     "phasedx_decomposed_toffoli": "qirrunner has no implementation for the __quantum__qis__phasedx__body gate",
     "phasedx_discard_measurements": "qirrunner has no implementation for the __quantum__qis__phasedx__body gate",
     "phasedx_gates_zoo": "qirrunner has no implementation for the __quantum__qis__phasedx__body gate",
