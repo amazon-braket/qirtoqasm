@@ -93,56 +93,11 @@ pub fn extract_signatures(qir_source: &str) -> Result<SignatureTable> {
 /// Parse a `declare` / `define` line. `line` must start (after leading
 /// whitespace) with `keyword`; `extract_signatures` guarantees this.
 fn parse_signature_line(line: &str, keyword: &str) -> Result<FunctionSignature> {
-    let rest = &line.trim_start()[keyword.len()..];
-
-    // After the keyword, an optional linkage/visibility string may appear
-    // before the return type. For `define`, common ones include
-    // `dso_local`, `internal`, `weak`, `linkonce`, etc. We skip any
-    // sequence of word tokens that don't begin with an LLVM type character.
-    let mut rest = rest.trim_start();
-
-    // Strip common linkage/visibility/calling-convention keywords that
-    // can appear between `define` and the return type.
-    let prefixes = [
-        "dso_local",
-        "local_unnamed_addr",
-        "internal",
-        "private",
-        "linkonce",
-        "linkonce_odr",
-        "weak",
-        "weak_odr",
-        "external",
-        "common",
-        "appending",
-        "available_externally",
-        "hidden",
-        "protected",
-        "default",
-        "signext",
-        "zeroext",
-        "ccc",
-        "fastcc",
-        "coldcc",
-        "tailcc",
-        "cc",
-    ];
-    loop {
-        let tok_end = rest
-            .bytes()
-            .position(|b| b.is_ascii_whitespace())
-            .unwrap_or(rest.len());
-        let tok = &rest[..tok_end];
-        if tok.is_empty() {
-            return Err(QirToQasmError::syntax(format!(
-                "could not parse signature line: {line:?}"
-            )));
-        }
-        if prefixes.contains(&tok) {
-            rest = rest[tok_end..].trim_start();
-            continue;
-        }
-        break;
+    let rest = crate::ir::parser_util::skip_return_attributes(&line.trim_start()[keyword.len()..]);
+    if rest.is_empty() {
+        return Err(QirToQasmError::syntax(format!(
+            "could not parse signature line: {line:?}"
+        )));
     }
 
     // Return type is the next whitespace-delimited token, OR a
@@ -640,6 +595,25 @@ mod more_tests {
 #[cfg(test)]
 mod more_tests_v2 {
     use super::*;
+
+    #[test]
+    fn extract_signatures_skips_noundef_return_attribute() {
+        let src =
+            "declare noundef i1 @__quantum__rt__read_result(ptr readonly) local_unnamed_addr\n";
+        let t = extract_signatures(src).unwrap();
+        let sig = t.get("__quantum__rt__read_result").unwrap();
+        assert_eq!(sig.return_type, "i1");
+        assert_eq!(sig.param_types, vec!["ptr"]);
+    }
+
+    #[test]
+    fn extract_signatures_skips_linkage_and_return_attributes_on_define() {
+        let src = "define internal fastcc noundef zeroext i1 @helper(ptr %q) #1 {\n}\n";
+        let t = extract_signatures(src).unwrap();
+        let sig = t.get("helper").unwrap();
+        assert_eq!(sig.return_type, "i1");
+        assert_eq!(sig.param_types, vec!["ptr"]);
+    }
 
     #[test]
     fn malformed_declare_line_raises_parse_error() {

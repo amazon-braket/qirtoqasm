@@ -10,6 +10,7 @@
 use crate::error::{QirToQasmError, Result};
 
 use super::model::*;
+use super::parser_util::{after_token, first_token};
 
 /// Parse a QIR module from `.ll` source text.
 pub fn parse_module(text: &str) -> Result<Module> {
@@ -570,24 +571,6 @@ fn strip_trailing_comment(line: &str) -> &str {
     }
 }
 
-fn first_token(s: &str) -> &str {
-    let s = s.trim_start();
-    let end = s
-        .bytes()
-        .position(|b| b.is_ascii_whitespace())
-        .unwrap_or(s.len());
-    &s[..end]
-}
-
-fn after_token(s: &str) -> &str {
-    let s = s.trim_start();
-    let end = s
-        .bytes()
-        .position(|b| b.is_ascii_whitespace())
-        .unwrap_or(s.len());
-    s[end..].trim_start()
-}
-
 /// Strip any leading instruction-prefix qualifiers (`tail`, `musttail`,
 /// `notail`) from `s` and return the trimmed remainder. Fast-math flags
 /// (`fast`, `nnan`, etc.) appear *after* the opcode in LLVM IR, not
@@ -616,22 +599,6 @@ fn effective_opcode(line: &str) -> &str {
     first_token(strip_call_prefix_qualifiers(rest))
 }
 
-/// Strip the calling-convention and return-attribute keywords that may
-/// sit between `call` and the return type (e.g. `call zeroext i1 @f(...)`
-/// or `call fastcc noundef i1 @f(...)`), returning the trimmed remainder
-/// that starts at the return type.
-fn strip_call_return_prefix(s: &str) -> &str {
-    const KEYWORDS: [&str; 12] = [
-        "ccc", "fastcc", "coldcc", "tailcc", "swiftcc", "zeroext", "signext", "noext", "inreg",
-        "noalias", "nonnull", "noundef",
-    ];
-    let mut rest = s.trim_start();
-    while KEYWORDS.contains(&first_token(rest)) {
-        rest = after_token(rest);
-    }
-    rest
-}
-
 // ---------------------------------------------------------------------------
 // Individual instruction parsers
 // ---------------------------------------------------------------------------
@@ -644,7 +611,7 @@ fn parse_call(result: Option<String>, args: &str) -> Result<Instruction> {
     //   call void (i64, ..., i8*, ...) @generalizedInvoke(...)
     // We detect and skip that prefix parenthesised group so the `@name`
     // that follows is recognized as the callee.
-    let mut rest = strip_call_return_prefix(args);
+    let mut rest = super::parser_util::skip_return_attributes(args);
     let return_type = first_token(rest);
     rest = after_token(rest);
     // Optional `(type, type, ..., ...)` function-type prefix.

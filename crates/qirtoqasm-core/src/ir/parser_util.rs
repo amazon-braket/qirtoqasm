@@ -85,6 +85,69 @@ pub(crate) fn parse_global_name(s: &str) -> Option<(String, &str)> {
     }
 }
 
+/// Linkage, visibility, calling-convention and return-attribute keywords
+/// that may sit between `declare` / `define` / `call` and the return type.
+const RETURN_PREFIX_KEYWORDS: &[&str] = &[
+    "dso_local",
+    "local_unnamed_addr",
+    "internal",
+    "private",
+    "linkonce",
+    "linkonce_odr",
+    "weak",
+    "weak_odr",
+    "external",
+    "common",
+    "appending",
+    "available_externally",
+    "hidden",
+    "protected",
+    "default",
+    "ccc",
+    "fastcc",
+    "coldcc",
+    "tailcc",
+    "swiftcc",
+    "cc",
+    "signext",
+    "zeroext",
+    "noext",
+    "inreg",
+    "noalias",
+    "nonnull",
+    "noundef",
+];
+
+/// Skip leading [`RETURN_PREFIX_KEYWORDS`], returning the remainder that
+/// starts at the return type.
+pub(crate) fn skip_return_attributes(s: &str) -> &str {
+    let mut rest = s.trim_start();
+    while RETURN_PREFIX_KEYWORDS.contains(&first_token(rest)) {
+        rest = after_token(rest);
+    }
+    rest
+}
+
+/// First whitespace-delimited token of `s`, ignoring leading whitespace.
+pub(crate) fn first_token(s: &str) -> &str {
+    let s = s.trim_start();
+    let end = s
+        .bytes()
+        .position(|b| b.is_ascii_whitespace())
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+/// Remainder of `s` after its first token, with leading whitespace trimmed.
+pub(crate) fn after_token(s: &str) -> &str {
+    let s = s.trim_start();
+    let end = s
+        .bytes()
+        .position(|b| b.is_ascii_whitespace())
+        .unwrap_or(s.len());
+    s[end..].trim_start()
+}
+
 /// LLVM identifier rule: `[A-Za-z._$][A-Za-z0-9._$]*`.
 pub(crate) fn is_valid_llvm_ident(s: &str) -> bool {
     let mut chars = s.chars();
@@ -101,6 +164,17 @@ pub(crate) fn is_valid_llvm_ident(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_return_attributes_stops_at_the_return_type() {
+        assert_eq!(skip_return_attributes("  i1 @f()"), "i1 @f()");
+        assert_eq!(skip_return_attributes("noundef i1 @f()"), "i1 @f()");
+        assert_eq!(
+            skip_return_attributes("dso_local fastcc noundef zeroext i1 @f()"),
+            "i1 @f()"
+        );
+        assert_eq!(skip_return_attributes("noundef"), "");
+    }
 
     #[test]
     fn matching_close_paren_handles_simple_and_nested() {
