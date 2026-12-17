@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.1 (2026-12-17)
+
+### Bug Fixes and Other Changes
+
+ * skip noundef before the return type in declare lines
+
 ## v0.3.0 (2026-10-12)
 
 ### Features
