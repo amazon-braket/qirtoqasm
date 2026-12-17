@@ -6,58 +6,46 @@
 [![codecov](https://codecov.io/gh/amazon-braket/qirtoqasm/graph/badge.svg)](https://codecov.io/gh/amazon-braket/qirtoqasm)
 [![Documentation Status](https://readthedocs.org/projects/qirtoqasm/badge/?version=latest)](https://qirtoqasm.readthedocs.io/en/latest/?badge=latest)
 
-This library translates [QIR](https://github.com/qir-alliance/qir-spec)
-programs (the [QIR Base Profile](https://github.com/qir-alliance/qir-spec/blob/main/specification/under_development/profiles/Base_Profile.md)
-and [Adaptive Profile](https://github.com/qir-alliance/qir-spec/blob/main/specification/under_development/profiles/Adaptive_Profile.md))
-to **Braket-compatible [OpenQASM 3.0](https://openqasm.com)**.
+qirtoqasm translates [QIR](https://github.com/qir-alliance/qir-spec)
+programs into [OpenQASM 3.0](https://openqasm.com) that you can run on
+Amazon Braket. It handles both the
+[Base Profile](https://github.com/qir-alliance/qir-spec/blob/main/specification/under_development/profiles/Base_Profile.md)
+and the
+[Adaptive Profile](https://github.com/qir-alliance/qir-spec/blob/main/specification/under_development/profiles/Adaptive_Profile.md).
+
+Many quantum compilers write QIR as their output format, but Braket
+takes OpenQASM 3. qirtoqasm sits between the two, so you can send a
+program from any QIR-producing compiler to Braket without editing the
+result by hand.
+
+The translator is written in Rust and has no dependency on LLVM or a
+Python runtime. You can call it from:
+
+- Python, through the `qirtoqasm` package
+- Rust, through the `qirtoqasm-core` crate
+- C, through `libqirtoqasm` and `qirtoqasm/qirtoqasm.h`
+- C++20, through `qirtoqasm/qirtoqasm.hpp`
+
+Each interface has a single `translate` function. Options are passed
+as keyword arguments (Python) or an options struct (Rust, C, C++), so
+new options can be added later without breaking existing code.
 
 
-## Why qirtoqasm?
+## Output written for Braket
 
-qirtoqasm bridges the growing ecosystem of **QIR-emitting quantum
-compilers** to the **OpenQASM 3** format that Amazon Braket accepts.
-Many quantum frontends emit QIR as their serialization format —
-qirtoqasm converts that QIR to a Braket-ready OpenQASM 3 program
-without any further rewriting required by the caller.
+You can pass the output straight to `braket.ir.openqasm.Program`. To
+make that work, qirtoqasm uses Braket's gate names instead of the ones
+in OpenQASM's `stdgates.inc`:
 
-The implementation is a **pure-Rust core** with four public faces:
+| Gate | qirtoqasm emits | `stdgates.inc` name |
+|---|---|---|
+| CNOT | `cnot` | `cx` |
+| Toffoli | `ccnot` | `ccx` |
+| Ising XX / YY / ZZ | `xx` / `yy` / `zz` | `rxx` / `ryy` / `rzz` |
 
-- A **Python package** (`qirtoqasm`) built via PyO3 + maturin. Single
-  one-stage public function: `qirtoqasm.translate(qir_text,
-  *, producer=None)` returns Braket-compatible OpenQASM 3. Every
-  tunable is a keyword-only kwarg, so new options can be added
-  without breaking existing callers.
-- A **Rust crate** (`qirtoqasm-core`) exposing `translate(qir_text,
-  &TranslateOptions)` plus a `#[non_exhaustive]` options struct with
-  builder methods.
-- A **C ABI** (`libqirtoqasm.{a,dylib,so}`) whose
-  `qirtoqasm_translate(qir, &options, out, err)` takes a versioned
-  `qirtoqasm_options_t` struct (carrying its own `struct_version` /
-  `struct_size` so fields can be appended without breaking existing
-  callers). Pass `NULL` options for defaults.
-- A **C++20 header** (`qirtoqasm/qirtoqasm.hpp`) with `translate(qir)`
-  and `translate(qir, const Options&)`, designed for C++20
-  designated-initializer syntax.
-
-No LLVM, llvmlite, or any Python runtime dependency — the only
-external dependency is the platform C runtime. The Python wheel is
-self-contained.
-
-
-## Braket-targeted by design
-
-The output of `qirtoqasm.translate` can be handed directly to
-`braket.ir.openqasm.Program` — no further rewriting required. Several
-emit-name choices follow from this:
-
-- Two-qubit Ising rotations emit as `xx` / `yy` / `zz` (Braket
-  aliases), not the OpenQASM `stdgates.inc` names `rxx` / `ryy` /
-  `rzz`.
-- CNOT emits as `cnot` (not `cx`).
-- Toffoli emits as `ccnot` (not `ccx`).
-- Classical registers are declared as plain `bit[N] c;`, without the
-  OpenQASM `output` qualifier.
-- No `include "stdgates.inc";` is emitted.
+The output also has no `include "stdgates.inc";` line, and classical
+registers are declared as plain `bit[N] c;` without the `output`
+keyword.
 
 
 ## Installation
@@ -66,10 +54,12 @@ emit-name choices follow from this:
 pip install qirtoqasm
 ```
 
-Python ≥ 3.11 is required. The wheel is self-contained — no Rust or
-LLVM is needed at install time. Wheels are published for Linux
-(manylinux x86_64 / aarch64 + musllinux x86_64), macOS (x86_64 +
-arm64), and Windows (x86_64).
+You need Python 3.11 or later. The wheel includes everything it needs,
+so you don't need Rust or LLVM installed. We publish wheels for:
+
+- Linux: manylinux x86_64 and aarch64, musllinux x86_64
+- macOS: x86_64 and arm64
+- Windows: x86_64
 
 
 ## Python quick start
@@ -96,29 +86,31 @@ qasm = qirtoqasm.translate("""
 print(qasm)
 ```
 
-`qirtoqasm.translate` accepts QIR as a string. To read from a file,
-use the standard library:
+`translate` takes the QIR as a string. To translate a file, read it
+first:
 
 ```python
 from pathlib import Path
+
 qasm = qirtoqasm.translate(Path("bell.ll").read_text())
 ```
 
-Every output ends with a trailing
-`// generated-by: {"name":"qirtoqasm",…}` comment. Callers that wrap
-qirtoqasm inside a larger toolchain can pass an optional keyword-only
-`producer` string to surface their own tool name and version in the
-comment:
+The last line of every output is a `// generated-by:` comment that
+records the qirtoqasm version and QIR profile. If you call qirtoqasm
+from your own tool, you can add your tool's name to that comment with
+the `producer` argument:
 
 ```python
 qasm = qirtoqasm.translate(ir_text, producer="mylib 0.1.2")
 # last line: // generated-by: {"name":"qirtoqasm","version":"…","profile":"base_profile","producer":"mylib 0.1.2"}
 ```
 
-### Submitting to Amazon Braket
+### Run on Amazon Braket
 
 ```python
 from pathlib import Path
+
+import qirtoqasm
 from braket.devices import LocalSimulator
 from braket.ir.openqasm import Program
 
@@ -129,31 +121,30 @@ print(result.measurement_counts)
 
 ### Input format
 
-qirtoqasm accepts QIR as **LLVM textual IR (`.ll` text)** only. LLVM
-bitcode (`.bc`) is not supported; if you have bitcode, convert it with
-`llvm-dis` first. This is deliberate: the Rust core has no LLVM link
-dependency, which keeps the wheel tiny (no 100+ MB LLVM payload) and
-keeps the build hermetic.
+qirtoqasm reads LLVM text IR (`.ll` files). It doesn't read LLVM
+bitcode (`.bc`). If you have bitcode, convert it with `llvm-dis`
+first. We made this choice so that qirtoqasm doesn't have to link
+against LLVM, which keeps the wheel small and the build hermetic.
 
 
 ## C++ quick start
 
-Requires a C++20 compiler. The public surface is `qirtoqasm::translate`
-plus a small `Options` struct for tunables:
+You need a C++20 compiler.
 
 ```cpp
 #include <qirtoqasm/qirtoqasm.hpp>
 
-// Simplest: defaults.
+// Default options
 std::string qasm = qirtoqasm::translate(qir_text);
 
-// With options (C++20 designated initializers):
+// Custom options, using C++20 designated initializers
 std::string qasm = qirtoqasm::translate(qir_text,
     qirtoqasm::Options{ .producer = "mylib 0.1.2" });
-// throws qirtoqasm::TranslationError on failure
+
+// Both throw qirtoqasm::TranslationError on failure.
 ```
 
-From CMake:
+To link it from CMake:
 
 ```cmake
 find_package(qirtoqasm REQUIRED)
@@ -161,20 +152,19 @@ target_link_libraries(my_target PRIVATE qirtoqasm::qirtoqasm)
 target_compile_features(my_target PRIVATE cxx_std_20)
 ```
 
-## C quick start
 
-For C-only consumers, the same C ABI is exposed via a header:
+## C quick start
 
 ```c
 #include <qirtoqasm/qirtoqasm.h>
 
 char *out = NULL, *err = NULL;
 
-// Simplest: NULL options uses defaults.
+// Pass NULL to use the default options.
 if (qirtoqasm_translate(qir_text, NULL, &out, &err) != QIRTOQASM_OK) { /* … */ }
 
-// With options — always call qirtoqasm_options_init first so future
-// fields inherit correct defaults:
+// To set options, call qirtoqasm_options_init first. That way any
+// fields added in later versions get their default values.
 qirtoqasm_options_t opts;
 qirtoqasm_options_init(&opts);
 opts.producer = "mylib 0.1.2";
@@ -184,123 +174,135 @@ qirtoqasm_free_string(out);
 qirtoqasm_free_string(err);
 ```
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for the native-library build
-workflow.
+The options struct stores its own version and size, so new fields can
+be added without breaking existing callers.
+
+To build the native library yourself, see
+[DEVELOPMENT.md](DEVELOPMENT.md).
 
 
-## Supported QIR constructs
+## What qirtoqasm supports
 
-- QIS gates that match the `__quantum__qis__<name>__body` naming
-  convention: `h`, `x`, `y`, `z`, `s`, `t`, `cnot`/`cx`, `cy`, `cz`,
-  `swap`, `rx`, `ry`, `rz`, `ccx`/`ccnot`, `rxx`, `ryy`, `rzz`,
-  `reset`, measurement (`mz` / `m` / `mresetz`), `phasedx`, and the
-  `__adj` adjoints for non-self-adjoint gates.
-- Mid-circuit measurement read via
-  `__quantum__qis__read_result__body(%Result*)` and the alias
-  `__quantum__rt__read_result`, driving conditional `br i1`.
-- **Compound Boolean conditions.** `icmp <pred> i1/iN` with all ten
-  LLVM integer predicates (`eq`, `ne`, `ult`/`slt`, `ule`/`sle`,
-  `ugt`/`sgt`, `uge`/`sge`); direct bitwise i1 `and`, `or`, `xor`
-  (including the `xor i1 %x, true` logical-NOT idiom); `select i1`
-  (including clang's short-circuit shapes `select %c, %b, false` and
-  `select %c, true, %b`); and `phi i1` short-circuit merges. Covers
-  common frontends' short-circuit encodings and the compound-
-  Boolean forms clang emits for `a && b`, `a || b`, `!a`, `a == b`,
-  `a != b`.
-- **Integer arithmetic** on classical SSA values: `add`, `sub`, `mul`
-  (with the `nuw`/`nsw`/`exact` overflow-flag tokens allowed). The
-  resulting expression is inlined at the use site, so the operands
-  must resolve to classical-register reads, integer constants, or
-  previously bound arithmetic.
-- **`phi i32` / `phi i64` integer accumulation.** The
-  `mutable count = 0; if r == One { set count = count + 1; }` pattern
-  compiles to chained two-incoming phis. The translator lowers the
-  chain to a single OpenQASM 3 `int cint_N = 0;` classical variable
-  plus conditional `cint_N = cint_N + 1;` assignments, plus
-  `if (cint_N >= T) { … }` threshold branches via `icmp`.
-- **`select i1 %c, iN A, iN B` integer cascade.** Optimized QIR
-  produced by LLVM's opt pipeline collapses the integer-accumulation
-  chain into nested `select`s plus `zext` / `add` / `icmp ugt` on an
-  integer counter. Lowers to the inline arithmetic form
-  `(cond) * A + (1 - cond) * B`; downstream `add` / `icmp` flow
-  through the expanded expression.
-- **`alloca` / `bitcast` / `getelementptr` / `store` / `load`
-  scalar constant folding** for the common `list[float]` parameter
-  pattern: eagerly-bound scalar values stashed in a local buffer get
-  folded back to their numeric literals at the gate-argument use
-  site, so `rx(angles[0], q[0])` with `angles=[0.1, 0.2]` emits
-  `rx(0.1) q[0];`.
-- **Variadic multi-controlled dispatch** via the
-  `generalizedInvokeWithRotationsControlsTargets` intrinsic lowers to
-  the matching Braket-native gate for the following inner callees:
-  `__quantum__qis__x__ctl` with 1 or 2 controls (→ `cnot` / `ccnot`),
-  `y__ctl` / `z__ctl` with 1 control (→ `cy` / `cz`),
-  `swap__ctl` with 1 control and 2 targets (→ `cswap`), and
-  `phaseshift__ctl` with 1 control (→ `cphaseshift`). The adjoint
-  flag maps to `inv @`. Unmapped `(op, numControls, numTargets)`
-  tuples produce a descriptive error pointing at upstream
-  decomposition.
-- CFG reduction: sequential blocks, if / if-else, single-exit while
-  loops (one back-edge), and short-circuit phi merges.
-- Structs `%Qubit` and `%Result`, plus inline struct-by-value
-  parameter literals (`{ double*, i64 }`). Other user-defined struct
-  types raise `QirToQasmError`.
+**Gates.** Any QIS gate named `__quantum__qis__<name>__body` for these
+names: `h`, `x`, `y`, `z`, `s`, `t`, `cnot`/`cx`, `cy`, `cz`, `swap`,
+`rx`, `ry`, `rz`, `ccx`/`ccnot`, `rxx`, `ryy`, `rzz`, `reset`,
+`phasedx`, and measurement (`mz`, `m`, `mresetz`). Adjoints (`__adj`)
+are supported for gates that aren't their own inverse.
 
+**Mid-circuit measurement.** You can read a result with
+`__quantum__qis__read_result__body` or `__quantum__rt__read_result`
+and branch on it with `br i1`.
 
-## Out of scope (produce a clear error)
+**Boolean conditions.** Conditions can combine results with:
 
-All unsupported cases raise `qirtoqasm.QirToQasmError` with a message
-naming the root cause.
+- `icmp` on `i1` or `iN`, using any of the ten LLVM integer predicates
+- `and`, `or`, and `xor` on `i1`, including `xor i1 %x, true` for NOT
+- `select i1`, including the `select %c, %b, false` and
+  `select %c, true, %b` forms that compilers use for `&&` and `||`
+- `phi i1` merges from short-circuit evaluation
 
-- Nested or irreducible CFGs, multi-entry loops, nested loops the
-  reducer cannot structure.
-- Runtime qubit allocation (`__quantum__rt__qubit_allocate`). All
-  qubits must be assigned statically via `inttoptr`.
-- **Value-typed `select` for floating-point** (`select i1 %c, double
-  A, double B` used to choose a rotation angle). OpenQASM 3 has no
-  classical ternary in value position; split into `if`/`else` arms
-  upstream or precompute. The integer analog `select i1 %c, iN A,
-  iN B` IS supported via inline arithmetic.
-- **Loop-carried phi** — integer counters or booleans merging across
-  a true back-edge loop latch. If-merge phis are supported.
-- **Controlled-gate combinations not on the mapped list** above
-  (e.g. 3-control X, controlled-H). Decompose upstream, or open an
-  issue with the missing mapping.
+**Integer arithmetic.** `add`, `sub`, and `mul` on classical values
+(the `nuw`, `nsw`, and `exact` flags are allowed). The operands must
+be classical register reads, integer constants, or the result of
+other arithmetic like this. qirtoqasm writes the expression out in
+full wherever the value is used.
+
+**Counters.** A common pattern counts measurement outcomes, for
+example `if r == One { set count = count + 1; }`. In QIR this shows
+up as a chain of `phi i32` or `phi i64` nodes. qirtoqasm turns the
+chain into one OpenQASM `int` variable, with an `if` for each
+increment and for any later threshold check (`if (cint_N >= T)`).
+
+After LLVM optimization, the same pattern often appears as nested
+`select i1 %c, iN A, iN B` instructions instead. qirtoqasm rewrites
+each `select` as `(cond) * A + (1 - cond) * B`.
+
+**Constant parameter arrays.** When a frontend stores rotation angles
+in a local array (using `alloca`, `bitcast`, `getelementptr`, `store`,
+and `load`), qirtoqasm replaces each read with its constant value.
+For example, `rx(angles[0], q[0])` with `angles=[0.1, 0.2]` becomes
+`rx(0.1) q[0];`.
+
+**Multi-controlled gates.** Calls through the
+`generalizedInvokeWithRotationsControlsTargets` intrinsic map to
+Braket gates for these cases:
+
+| Inner callee | Controls | Targets | Braket gate |
+|---|---|---|---|
+| `__quantum__qis__x__ctl` | 1 | 1 | `cnot` |
+| `__quantum__qis__x__ctl` | 2 | 1 | `ccnot` |
+| `y__ctl` | 1 | 1 | `cy` |
+| `z__ctl` | 1 | 1 | `cz` |
+| `swap__ctl` | 1 | 2 | `cswap` |
+| `phaseshift__ctl` | 1 | 1 | `cphaseshift` |
+
+If the adjoint flag is set, the gate gets an `inv @` modifier. Other
+combinations raise an error that tells you to decompose the gate
+before translation.
+
+**Control flow.** Straight-line blocks, `if` and `if`/`else`, `while`
+loops with a single exit and a single back edge, and short-circuit
+`phi` merges.
+
+**Types.** `%Qubit`, `%Result`, and struct literals passed by value,
+such as `{ double*, i64 }`. Any other struct type raises
+`QirToQasmError`.
 
 
-## Contributing and sharing feedback
+## What qirtoqasm doesn't support
 
-We welcome feature requests, bug reports, or general feedback, which
-you can share with us by
-[opening up an issue](https://github.com/amazon-braket/qirtoqasm/issues/new/choose).
-We also welcome pull requests — please open an issue describing your
-work when you get started, or comment on an existing issue with your
-intentions. For more details on contributing to qirtoqasm, please read
-the [contributing guidelines](CONTRIBUTING.md).
+These raise `qirtoqasm.QirToQasmError`, and the message says what
+caused the problem.
 
-For questions, you can get help via the Quantum Technologies section
-of [AWS RePost](https://repost.aws/topics/TAxin6L9GYR5a3NElq8AHIqQ/quantum-technologies).
-Please tag your question with "Amazon Braket" and mention qirtoqasm in
-the question title.
+- **Complex control flow.** Irreducible control flow, loops with more
+  than one entry, and nested loops that can't be turned into
+  structured code.
+- **Dynamic qubit allocation.** `__quantum__rt__qubit_allocate` isn't
+  supported. Qubits must use fixed addresses through `inttoptr`.
+- **`select` on floating-point values.** For example,
+  `select i1 %c, double A, double B` to pick a rotation angle.
+  OpenQASM 3 has no ternary operator, so split this into `if`/`else`
+  branches or compute the value before translation. (`select` on
+  integers is supported, as described above.)
+- **`phi` nodes that carry a value around a loop.** For example, a
+  counter or flag that updates on each pass through a loop. `phi`
+  nodes after an `if` are fine.
+- **Controlled gates not in the table above.** For example, X with
+  three controls, or controlled H. Decompose these before translation,
+  or [open an issue](https://github.com/amazon-braket/qirtoqasm/issues/new/choose)
+  if you'd like us to add a mapping.
+
+
+## Contributing and feedback
+
+To report a bug, request a feature, or send us feedback,
+[open an issue](https://github.com/amazon-braket/qirtoqasm/issues/new/choose).
+Pull requests are welcome too. Before you start, open an issue that
+describes what you plan to do, or comment on an existing one. See the
+[contributing guidelines](CONTRIBUTING.md) for details.
+
+If you have a question, ask in the Quantum Technologies section of
+[AWS re:Post](https://repost.aws/topics/TAxin6L9GYR5a3NElq8AHIqQ/quantum-technologies).
+Tag it "Amazon Braket" and put "qirtoqasm" in the title.
 
 
 ## Tests
-
-To run qirtoqasm's unit tests, run:
 
 ```bash
 tox -e unit-tests
 ```
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) and the [docs site](https://qirtoqasm.readthedocs.io/)
-for the full workflow (Rust build, maturin, CMake, coverage, all tox
-environments).
+For the full development setup (Rust, maturin, CMake, coverage, and
+the other tox environments), see [DEVELOPMENT.md](DEVELOPMENT.md) and
+the [documentation](https://qirtoqasm.readthedocs.io/).
+
 
 ## Security
 
-See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more information.
+See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for
+how to report a security issue.
+
 
 ## License
 
 This project is licensed under the Apache-2.0 License.
-
